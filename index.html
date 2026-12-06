@@ -1,0 +1,89 @@
+<!-- Serverless Contact Form Section -->
+ <script src="contact.js"></script>
+  <section id="contact" style="max-width: 600px; margin: 3rem auto; padding: 2rem; border-radius: 10px; background: #ffffff; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);">
+    <h2 style="margin-top: 0; margin-bottom: 0.5rem;">Contact Me</h2>
+    <p style="margin-top: 0; margin-bottom: 1.25rem;">Send a message directly through my serverless API.</p>
+
+    <form id="contactForm" style="display: flex; flex-direction: column; gap: 1rem;">
+      <div style="display: flex; flex-direction: column; gap: 0.35rem;">
+        <label for="name" style="font-weight: 600;">Name</label>
+        <input type="text" id="name" name="name" placeholder="Your name" required style="padding: 0.75rem; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 1rem;" />
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 0.35rem;">
+        <label for="email" style="font-weight: 600;">Email</label>
+        <input type="email" id="email" name="email" placeholder="you@example.com" required style="padding: 0.75rem; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 1rem;" />
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 0.35rem;">
+        <label for="message" style="font-weight: 600;">Message</label>
+        <textarea id="message" name="message" rows="5" placeholder="Write your message..." required style="padding: 0.75rem; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 1rem; font-family: inherit;"></textarea>
+      </div>
+
+      <!-- Honeypot field: hidden from human users, filled by bots -->
+      <div style="position: absolute; left: -9999px; opacity: 0; height: 0; width: 0; overflow: hidden;" aria-hidden="true">
+        <label for="website">Website</label>
+        <input type="text" id="website" name="website" tabindex="-1" autocomplete="off" />
+      </div>
+
+      <button type="submit" id="submitBtn" style="padding: 0.8rem 1.5rem; background: #2563eb; color: #ffffff; border: none; border-radius: 6px; font-size: 1rem; font-weight: 600; cursor: pointer;">
+        Send Message
+      </button>
+
+      <p id="formStatus" role="status" aria-live="polite" style="margin: 0; font-weight: 500;"></p>
+    </form>
+  </section>
+
+  <script>
+    (function () {
+      const API_URL = "https://tl9rhhq5ml.execute-api.ap-southeast-2.amazonaws.com/contact";
+      const form = document.getElementById("contactForm");
+      const submitBtn = document.getElementById("submitBtn");
+      const statusEl = document.getElementById("formStatus");
+
+      if (!form) return;
+
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Sending...";
+        statusEl.textContent = "";
+        statusEl.style.color = "#334155";
+
+        const data = new FormData(form);
+        const payload = {
+          name: (data.get("name") || "").toString().trim(),
+          email: (data.get("email") || "").toString().trim(),
+          message: (data.get("message") || "").toString().trim(),
+          website: (data.get("website") || "").toString()
+        };
+
+        try {
+          const res = await fetch(API_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+
+          const result = await res.json().catch(() => ({}));
+
+          if (res.ok && (result.ok === true || result.ok === undefined)) {
+            statusEl.style.color = "#16a34a";
+            statusEl.textContent = result.message || "Thanks, message sent!";
+            form.reset();
+          } else {
+            statusEl.style.color = "#dc2626";
+            statusEl.textContent = result.message || "Could not send message. Please try again.";
+          }
+        } catch (err) {
+          statusEl.style.color = "#dc2626";
+          statusEl.textContent = "Network error. Please try again.";
+          console.error("Form submission error:", err);
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.textContent = "Send Message";
+        }
+      });
+    })();
+  </script>
