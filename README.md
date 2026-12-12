@@ -1,26 +1,66 @@
-# Serverless Contact Form
+# Serverless Contact Form with DynamoDB & Least-Privilege IAM
 
-A serverless contact form integrated into a portfolio hosted on Amazon S3 static website hosting, backed by Amazon API Gateway (HTTP API), AWS Lambda (Python 3.12), and Amazon CloudWatch Logs.
+A serverless contact form backend built on **AWS Lambda**, **Amazon API Gateway**, and **Amazon DynamoDB**, with input validation, structured HTTP error responses, and least-privilege IAM permissions.
 
-## Live Demo
-
-- **Contact Form**: [http://ashwitha-portfolio-2026.s3-website-ap-southeast-2.amazonaws.com](http://ashwitha-portfolio-2026.s3-website-ap-southeast-2.amazonaws.com)
-- **GitHub Repository**: [https://github.com/ashwithagalla/Contact-Form](https://github.com/ashwithagalla/Contact-Form)
-
-## Overview
-
-Instead of running a dedicated backend server for a simple contact form, this project uses an event-driven serverless pipeline:
-
-1. **Static Frontend (`index.html`, `contact.js`)**: Hosted on an Amazon S3 bucket configured for static website hosting. The form collects `name`, `email`, and `message`, sends a JSON `POST` request to the `/contact` endpoint, and updates the UI with a confirmation (`"Thanks, message sent!"`) or an error message.
-2. **API Gateway (HTTP API)**: Exposes the `POST /contact` route on the `$default` stage, handles browser `OPTIONS` preflight requests, and enforces CORS rules for the S3 website origin.
-3. **AWS Lambda (`lambda_function.py`, Python 3.12)**: Triggered by API Gateway on `POST /contact`. Parses and validates the incoming payload, logs structured `CONTACT_SUBMISSION` events, and returns an HTTP response.
-4. **Amazon CloudWatch Logs**: Automatically records Lambda invocation logs and `CONTACT_SUBMISSION` entries under `/aws/lambda/contact-form-handler` for debugging and auditability.
-
-## Repository Structure
+## Architecture & Data Flow
 
 ```text
-Contact-Form/
-├── index.html          # Contact form UI and layout
-├── contact.js          # Form submission logic, fetch() call, and status handling
-├── lambda_function.py  # AWS Lambda (Python 3.12) request handler and logger
-└── README.md           # Project documentation
+[Frontend Contact Form (Browser)]
+              │
+              ▼  HTTPS POST (JSON: name, email, message)
+[Amazon API Gateway]
+              │
+              ▼  Lambda Integration
+[AWS Lambda: contact-form-handler (Python)]
+              │
+              ├── 1. Parse & validate inputs (400 on invalid input)
+              ├── 2. Generate UUIDv4 `id` and UTC `createdAt` timestamp
+              ├── 3. Write item via boto3 `put_item` (500 on failure)
+              │
+              ▼  IAM Role (dynamodb:PutItem on contact-messages ARN only)
+[Amazon DynamoDB: contact-messages]
+```
+
+### How Data Flows End-to-End
+1. **Form Submission:** A visitor fills out **Name**, **Email**, and **Message** on the website and submits the form.
+2. **API Routing:** The frontend sends a `POST` request with a JSON payload to the Amazon API Gateway endpoint, which invokes the `contact-form-handler` Lambda function.
+3. **Validation & Enrichment:** Lambda parses the payload, trims whitespace, checks that all fields are non-empty, validates the email format, enforces a maximum message length, and attaches a unique `uuid4` `id` along with an ISO-8601 UTC `createdAt` timestamp.
+4. **Persistence:** Using `boto3`, Lambda calls `put_item` on the `contact-messages` DynamoDB table (partition key: `id`, string; billing mode: on-demand).
+5. **Response & UI Feedback:** Lambda returns `201` on success, `400` with a clear validation message on bad input, or `500` with a friendly fallback message if DynamoDB fails—and the frontend displays the response status directly to the user.
+
+## DynamoDB Schema (`contact-messages`)
+
+- **Table name:** `contact-messages`
+- **Partition key:** `id` (`String`, generated via `uuid4`)
+- **Capacity mode:** On-demand
+- **Item attributes:**
+  - `id` (`S`): Unique message identifier
+  - `name` (`S`): Sender name
+  - `email` (`S`): Sender email address
+  - `message` (`S`): Message body
+  - `createdAt` (`S`): UTC timestamp in ISO-8601 format
+
+## IAM Least-Privilege Policy
+
+The Lambda execution role is scoped to allow only `dynamodb:PutItem` on the `contact-messages` table ARN (rather than `*` across all DynamoDB tables):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AllowPutItemOnContactMessagesOnly",
+      "Effect": "Allow",
+      "Action": "dynamodb:PutItem",
+      "Resource": "arn:aws:dynamodb:<REGION>:<ACCOUNT_ID>:table/contact-messages"
+    }
+  ]
+}
+```
+
+## Verification & Testing
+
+- **Missing permissions check:** Testing before attaching `dynamodb:PutItem` surfaces `AccessDeniedException` in CloudWatch Logs (`/aws/lambda/contact-form-handler`).
+- **Validation (`400`):** Empty fields, invalid email addresses, or overly long messages return `400` with a descriptive JSON error shown in the form UI.
+- **Database failure (`500`):** Errors during `put_item` are caught in `try/except`, logged in CloudWatch, and returned as a friendly `500` response.
+- **Database check:** Valid submissions create new items visible in **DynamoDB -> Tables -> contact-messages -> Explore table items**.
